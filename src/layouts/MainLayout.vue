@@ -3,7 +3,7 @@ import { onMounted, onUnmounted } from 'vue';
 import { useRouter, useRoute } from 'vue-router';
 import { useAuthStore } from '../features/auth/store/authStore';
 import { useManagementStore } from '../features/management/store/managementStore';
-import { Printer, Settings2, Activity, LogOut, RefreshCw, Server, Wifi, WifiOff } from 'lucide-vue-next';
+import { Printer, Settings2, Activity, LogOut, RefreshCw, Server, Wifi, WifiOff, MapPin } from 'lucide-vue-next';
 import Button from '../components/ui/Button.vue';
 
 const authStore = useAuthStore();
@@ -99,6 +99,17 @@ onUnmounted(() => {
       <div class="p-4 border-t border-slate-800 space-y-4">
         <!-- Status Panel -->
         <div class="bg-slate-950/40 border border-slate-800/60 rounded-xl p-3.5 space-y-3 text-xs">
+          <!-- Registered Loket Name Display -->
+          <div class="flex items-center justify-between">
+            <div class="flex items-center text-slate-400">
+              <MapPin class="w-3.5 h-3.5 mr-2 text-emerald-400" />
+              <span>Loket</span>
+            </div>
+            <span class="font-semibold text-emerald-400 truncate max-w-[120px] text-right" :title="managementStore.serviceName">
+              {{ managementStore.serviceName }}
+            </span>
+          </div>
+
           <!-- Local Server Status -->
           <div class="flex items-center justify-between">
             <div class="flex items-center text-slate-400">

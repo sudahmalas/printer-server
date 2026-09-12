@@ -65,16 +65,17 @@ const displayValue = computed(() => {
       leave-from-class="transform scale-100 opacity-100"
       leave-to-class="transform scale-95 opacity-0"
     >
-      <div v-if="isOpen" class="absolute z-50 w-full mt-1 bg-white rounded-lg shadow-xl border border-slate-100 py-1.5 max-h-60 overflow-auto">
-        <div v-if="options.length === 0" class="px-4 py-2 text-sm text-slate-500 italic">No options available</div>
+      <div v-if="isOpen" class="absolute z-[100] w-full mt-1 bg-white rounded-xl shadow-2xl border border-slate-200 py-1.5 max-h-72 overflow-y-auto">
+        <div v-if="options.length === 0" class="px-4 py-3 text-sm text-slate-400 italic text-center">Tidak ada printer terdeteksi</div>
         <div 
           v-for="opt in options" 
           :key="opt.value"
           @click="selectOption(opt.value)"
-          class="px-4 py-2.5 text-sm cursor-pointer transition-colors"
-          :class="modelValue === opt.value ? 'bg-emerald-50 text-emerald-700 font-semibold' : 'text-slate-700 hover:bg-slate-50 hover:text-emerald-600'"
+          class="px-4 py-2.5 text-sm cursor-pointer transition-colors flex items-center justify-between"
+          :class="modelValue === opt.value ? 'bg-emerald-50 text-emerald-700 font-bold' : 'text-slate-700 hover:bg-slate-50 hover:text-emerald-600'"
         >
-          {{ opt.label }}
+          <span class="truncate">{{ opt.label }}</span>
+          <span v-if="modelValue === opt.value" class="w-1.5 h-1.5 rounded-full bg-emerald-500 ml-2 shrink-0"></span>
         </div>
       </div>
     </transition>

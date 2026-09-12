@@ -20,8 +20,8 @@ export const useManagementStore = defineStore('management', () => {
   const macAddress = ref(localStorage.getItem('mac_address') || '');
   const mainAppUrl = ref(localStorage.getItem('main_app_url') || 'http://localhost:8030');
 
-  // Reverb WebSocket variables
-  const enableOnlineMode = ref(localStorage.getItem('enable_online') === 'true');
+  // WebSocket / Cloud Online variables (default ON)
+  const enableOnlineMode = ref(localStorage.getItem('enable_online') !== 'false');
   const apiKey = ref(localStorage.getItem('api_key') || '');
   const connectedChannel = ref('');
 
@@ -47,6 +47,8 @@ export const useManagementStore = defineStore('management', () => {
   const isOnlineConnected = ref(false);
   const isServerRunning = ref(false);
 
+  const printEngine = ref<'native' | 'sumatra'>((localStorage.getItem('print_engine') as any) || 'native');
+
   // Watchers to persist values
   watch(serviceName, (val) => localStorage.setItem('service_name', val));
   watch(machineName, (val) => localStorage.setItem('machine_name', val));
@@ -55,11 +57,95 @@ export const useManagementStore = defineStore('management', () => {
   watch(mainAppUrl, (val) => localStorage.setItem('main_app_url', val));
   watch(enableOnlineMode, (val) => {
     localStorage.setItem('enable_online', val.toString());
+    if (val) {
+      connectEcho();
+    } else {
+      disconnectEcho();
+    }
   });
   watch(apiKey, (val) => localStorage.setItem('api_key', val));
   watch(mappings, (val) => {
     localStorage.setItem('printer_mappings', JSON.stringify(val));
   }, { deep: true });
+  watch(printEngine, async (val) => {
+    localStorage.setItem('print_engine', val);
+    const ipcRenderer = ipc();
+    if (ipcRenderer) {
+      try {
+        await ipcRenderer.invoke('app:set-print-engine', val);
+      } catch (e) {}
+    }
+    try {
+      await client.post('/settings', { print_engine: val });
+    } catch (e) {}
+    addLog(`[PrintEngine] Metode cetak aktif diubah ke: ${val === 'native' ? 'Native Chromium (Default)' : 'SumatraPDF'}`, 'info');
+  });
+
+  // --- Auto start-up (login item OS) ---
+  const autoStartSupported = ref(false);
+  const autoStartEnabled = ref(false);
+
+  function ipc(): any {
+    // nodeIntegration aktif di main window (electron/main.ts) -> require tersedia
+    try {
+      return (window as any).require ? (window as any).require('electron').ipcRenderer : null;
+    } catch {
+      return null;
+    }
+  }
+
+  async function refreshAutoStart(): Promise<void> {
+    const ipcRenderer = ipc();
+    if (!ipcRenderer) return; // browser mode (vite dev tanpa Electron)
+    try {
+      const res = await ipcRenderer.invoke('app:get-autostart');
+      autoStartSupported.value = !!res?.supported;
+      autoStartEnabled.value = !!res?.openAtLogin;
+    } catch (err: any) {
+      addLog(`[System] Gagal membaca status auto-startup: ${err.message}`, 'error');
+    }
+  }
+
+  async function setAutoStart(enable: boolean): Promise<boolean> {
+    const ipcRenderer = ipc();
+    if (!ipcRenderer) {
+      addLog('[System] Auto-startup hanya tersedia di aplikasi desktop (Electron).', 'error');
+      return false;
+    }
+    try {
+      const res = await ipcRenderer.invoke('app:set-autostart', enable);
+      if (res?.success) {
+        autoStartEnabled.value = !!res?.state?.openAtLogin;
+        addLog(`[System] Auto-startup ${res.state.openAtLogin ? 'diaktifkan' : 'dinonaktifkan'} saat Windows dinyalakan.`, 'success');
+        return true;
+      }
+      addLog('[System] Gagal mengubah pengaturan auto-startup di OS.', 'error');
+      await refreshAutoStart(); // sinkronkan UI dengan kondisi OS sebenarnya
+      return false;
+    } catch (err: any) {
+      addLog(`[System] Gagal mengubah auto-startup: ${err.message}`, 'error');
+      return false;
+    }
+  }
+
+  async function refreshPrintEngine(): Promise<void> {
+    const ipcRenderer = ipc();
+    if (ipcRenderer) {
+      try {
+        const current = await ipcRenderer.invoke('app:get-print-engine');
+        if (current === 'native' || current === 'sumatra') {
+          printEngine.value = current;
+        }
+      } catch (e) {}
+    } else {
+      try {
+        const res = await client.get('/settings');
+        if (res.data?.data?.print_engine) {
+          printEngine.value = res.data.data.print_engine;
+        }
+      } catch (e) {}
+    }
+  }
 
   // Pusher / Echo instance
   let echoInstance: any = null;
@@ -73,10 +159,13 @@ export const useManagementStore = defineStore('management', () => {
   }
 
   async function connectEcho() {
-    if (!enableOnlineMode.value || !apiKey.value) {
-      if (enableOnlineMode.value && !apiKey.value) {
-        addLog('[Reverb] API Key kosong, tidak bisa terhubung.', 'error');
-      }
+    if (!enableOnlineMode.value) {
+      addLog('[WebSocket] Mode Online nonaktif. Aktifkan Online Mode di Server Config untuk menerima cetak via Pusher.', 'info');
+      return;
+    }
+
+    if (!apiKey.value) {
+      addLog('[WebSocket] API Key kosong. Masukkan API Key di Server Config untuk terhubung ke Pusher.', 'error');
       return;
     }
 
@@ -85,13 +174,13 @@ export const useManagementStore = defineStore('management', () => {
     }
 
     try {
-      addLog('[Reverb] Mengambil konfigurasi WebSocket dari server utama...', 'info');
+      addLog('[WebSocket] Mengambil konfigurasi Pusher dari server utama...', 'info');
       const res = await axios.post(`${mainAppUrl.value}/api/print-service/connect-info`, {
         api_key: apiKey.value
       });
 
       if (!res.data.success) {
-        addLog(`[Reverb] Gagal mendapatkan config: ${res.data.message}`, 'error');
+        addLog(`[WebSocket] Gagal mendapatkan config Pusher: ${res.data.message}`, 'error');
         return;
       }
 
@@ -100,39 +189,82 @@ export const useManagementStore = defineStore('management', () => {
       serviceName.value = info.service_name;
 
       window.Pusher = Pusher;
-      echoInstance = new Echo({
-        broadcaster: 'reverb',
-        key: info.reverb.key,
-        wsHost: info.reverb.host,
-        wsPort: parseInt(info.reverb.port),
-        wssPort: parseInt(info.reverb.port),
-        forceTLS: info.reverb.scheme === 'https',
-        enabledTransports: ['ws', 'wss'],
-      });
 
-      echoInstance.connector.pusher.connection.bind('connected', () => {
-        isOnlineConnected.value = true;
-        addLog('[Reverb] Terhubung ke Server Reverb!', 'success');
-      });
+            // pusher.com & soketi (self-hosted). Fallback ke reverb bila server masih kirim config reverb.
+            if (info.pusher) {
+              const isHttps = (info.pusher.scheme || 'https') === 'https';
+              const port = parseInt(info.pusher.port) || (isHttps ? 443 : 80);
+              const customHost = info.pusher.host && !info.pusher.host.includes('pusher.com') ? info.pusher.host : null;
 
-      echoInstance.connector.pusher.connection.bind('disconnected', () => {
-        isOnlineConnected.value = false;
-        addLog('[Reverb] Koneksi terputus dari Server Reverb', 'error');
-      });
+              const echoConfig: any = {
+                broadcaster: 'pusher',
+                key: info.pusher.key,
+                cluster: info.pusher.cluster || 'mt1',
+                forceTLS: isHttps,
+                enabledTransports: ['ws', 'wss'],
+              };
 
-      echoInstance.channel(connectedChannel.value)
-        .listen('PrintJobDispatched', async (e: any) => {
-          addLog(`[WebSocket] VPS mengirimkan instruksi cetak (Reverb). Payload: ${JSON.stringify(e)}`, 'info');
-          try {
-            await client.post('/print', e.payload);
-            addLog(`[WebSocket] Berhasil meneruskan instruksi VPS ke mesin print lokal.`, 'success');
-          } catch (err: any) {
-            addLog(`[WebSocket] Gagal meneruskan instruksi VPS ke mesin print lokal: ${err.message}`, 'error');
-          }
-        });
+              if (customHost) {
+                // Konfigurasi Soketi / Self-hosted Pusher Alternative
+                echoConfig.wsHost = customHost;
+                echoConfig.wsPort = port;
+                echoConfig.wssPort = port;
+                echoConfig.disableStats = true;
+                addLog(`[WebSocket] Menghubungkan ke Soketi / Custom Host: ${customHost}:${port} (${info.pusher.scheme || 'http'})`, 'info');
+              } else {
+                // Official Pusher.com
+                echoConfig.wsPort = 443;
+                echoConfig.wssPort = 443;
+                addLog(`[WebSocket] Menghubungkan ke Pusher.com (Cluster: ${info.pusher.cluster || 'ap1'})`, 'info');
+              }
+
+              echoInstance = new Echo(echoConfig);
+            } else if (info.reverb) {
+              echoInstance = new Echo({
+                broadcaster: 'reverb',
+                key: info.reverb.key,
+                wsHost: info.reverb.host,
+                wsPort: parseInt(info.reverb.port),
+                wssPort: parseInt(info.reverb.port),
+                forceTLS: info.reverb.scheme === 'https',
+                enabledTransports: ['ws', 'wss'],
+              });
+            } else {
+              addLog('[WS] Server tidak mengirim config pusher/reverb', 'error');
+              return;
+            }
+
+            echoInstance.connector.pusher.connection.bind('connected', () => {
+              isOnlineConnected.value = true;
+              addLog('[WebSocket] Terhubung ke Pusher!', 'success');
+            });
+
+            echoInstance.connector.pusher.connection.bind('disconnected', () => {
+              isOnlineConnected.value = false;
+              addLog('[WebSocket] Koneksi terputus dari Pusher', 'error');
+            });
+
+            const handlePrintDispatch = async (e: any) => {
+              try {
+                const printPayload = e?.payload ? e.payload : (e?.jobs ? { jobs: e.jobs } : e);
+                const jobList = Array.isArray(printPayload?.jobs) ? printPayload.jobs : [];
+                const totalLembar = jobList.reduce((acc: number, j: any) => acc + Math.max(1, parseInt(j.qty || j.copies || 1, 10)), 0);
+                addLog(`[WebSocket] Menerima instruksi cetak: ${jobList.length} jenis label (Total: ${totalLembar} lembar).`, 'info');
+                await client.post('/print', printPayload);
+                addLog(`[WebSocket] Berhasil mengirim ${totalLembar} lembar ke printer fisik.`, 'success');
+              } catch (err: any) {
+                addLog(`[WebSocket] Gagal memproses instruksi cetak: ${err.message}`, 'error');
+              }
+            };
+
+            echoInstance.channel(connectedChannel.value)
+              .listen('PrintJobDispatched', handlePrintDispatch)
+              .listen('.PrintJobDispatched', handlePrintDispatch)
+              .listen('App\\Events\\PrintJobDispatched', handlePrintDispatch)
+              .listen('.App\\Events\\PrintJobDispatched', handlePrintDispatch);
     } catch (err: any) {
       const msg = err.response?.data?.message || err.message;
-      addLog(`[Reverb] Gagal inisialisasi Echo: ${msg}`, 'error');
+      addLog(`[WebSocket] Gagal inisialisasi Echo: ${msg}`, 'error');
     }
   }
 
@@ -151,7 +283,7 @@ export const useManagementStore = defineStore('management', () => {
       }
       echoInstance = null;
       isOnlineConnected.value = false;
-      addLog('[Reverb] Koneksi WebSocket dimatikan manual.', 'info');
+      addLog('[WebSocket] Koneksi WebSocket dimatikan.', 'info');
     }
   }
 
@@ -200,6 +332,11 @@ export const useManagementStore = defineStore('management', () => {
           'Accept': 'application/json'
         }
       });
+
+      if (res.data?.data?.service_name) {
+        serviceName.value = res.data.data.service_name;
+        addLog(`[Sync] Nama service sinkron dari Prima: "${serviceName.value}"`, 'info');
+      }
 
       addLog(`[Sync] Sinkronisasi ke server utama berhasil: ${res.data.message}`, 'success');
       
@@ -253,6 +390,12 @@ export const useManagementStore = defineStore('management', () => {
     macAddress,
     mainAppUrl,
     enableOnlineMode,
+    autoStartSupported,
+    autoStartEnabled,
+    refreshAutoStart,
+    setAutoStart,
+    printEngine,
+    refreshPrintEngine,
     apiKey,
     connectedChannel,
     printers,

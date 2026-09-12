@@ -1,6 +1,6 @@
 {
   "name": "printer-service",
-  "version": "1.0.0",
+  "version": "1.0.3",
   "description": "",
   "main": "dist-electron/main.js",
   "scripts": {
@@ -52,6 +52,7 @@
     "ws": "^8.21.0"
   },
   "devDependencies": {
+    "@rolldown/binding-win32-x64-msvc": "^1.2.8",
     "@types/cors": "^2.8.19",
     "@types/express": "^5.0.6",
     "@types/node": "^25.9.1",

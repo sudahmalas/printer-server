@@ -1,7 +1,10 @@
 <script setup lang="ts">
 import { ref, onMounted } from 'vue';
 import { useManagementStore } from '../store/managementStore';
-import { Save, Monitor, Wifi, MapPin, MonitorSmartphone, Link, Network, RadioTower, Plug, KeyRound, Search, Loader2, X, Copy, Lock } from 'lucide-vue-next';
+import { 
+  Save, Monitor, Wifi, MapPin, MonitorSmartphone, Link, Network, RadioTower, 
+  Plug, KeyRound, Search, Loader2, X, Copy, Lock, Rocket, Printer, Sparkles, FileText, CheckCircle 
+} from 'lucide-vue-next';
 import Button from '../../../components/ui/Button.vue';
 import Input from '../../../components/ui/Input.vue';
 import Card from '../../../components/ui/Card.vue';
@@ -65,6 +68,20 @@ const copyIp = async (ip: string) => {
   }
 };
 
+const togglingAutoStart = ref(false);
+const autoStartNote = ref('');
+
+const toggleAutoStart = async () => {
+  if (togglingAutoStart.value) return;
+  togglingAutoStart.value = true;
+  autoStartNote.value = '';
+  const target = !store.autoStartEnabled;
+  const ok = await store.setAutoStart(target);
+  if (!ok && target) {
+    autoStartNote.value = 'Gagal mendaftarkan auto-startup di Windows. Coba jalankan aplikasi sebagai Administrator sekali, lalu ulangi.';
+  }
+  togglingAutoStart.value = false;
+};
 const saveConfig = async () => {
   // ... existing saveConfig code ...
   if (!store.macAddress) {
@@ -111,6 +128,8 @@ const testConnection = () => {
 };
 
 onMounted(async () => {
+  store.refreshAutoStart();
+  store.refreshPrintEngine();
   // Jika IP masih default (127.0.0.1) atau kosong, otomatis ambil dari network
   if (store.localIp === '127.0.0.1' || !store.localIp) {
     try {
@@ -177,6 +196,21 @@ onMounted(async () => {
                 </Button>
               </div>
             </div>
+
+            <div class="space-y-1.5">
+              <label class="block text-[10px] font-bold text-slate-400 uppercase tracking-wider">Nama Service / Loket (Dari Prima)</label>
+              <div class="relative group">
+                <MapPin class="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-emerald-500" />
+                <input 
+                  type="text" 
+                  :value="store.serviceName" 
+                  readonly 
+                  class="w-full pl-9 pr-3 py-2 bg-slate-50 border border-slate-200 text-slate-700 font-semibold rounded-lg text-sm cursor-not-allowed select-all" 
+                  placeholder="Sinkron dari Server..." 
+                />
+              </div>
+              <p class="text-[10px] text-slate-400">Nama service ini diambil langsung dari Manajemen Printer di Prima.</p>
+            </div>
           </div>
         </div>
       </Card>
@@ -218,6 +252,128 @@ onMounted(async () => {
         </div>
       </Card>
 
+      <!-- Print Engine Configuration Card -->
+      <Card class="overflow-hidden bg-white border border-slate-200 shadow-sm rounded-xl">
+        <div class="px-6 py-5 border-b border-slate-100 bg-slate-50/80 flex items-center justify-between">
+          <div class="flex items-center">
+            <div class="w-10 h-10 rounded-lg bg-indigo-50 border border-indigo-100 flex items-center justify-center mr-4">
+              <Printer class="w-5 h-5 text-indigo-600" />
+            </div>
+            <div>
+              <div class="flex items-center gap-2">
+                <h3 class="text-base font-bold text-slate-800 tracking-tight">Metode Mesin Cetak (Print Engine)</h3>
+                <span class="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-indigo-100 text-indigo-700 border border-indigo-200">
+                  {{ store.printEngine === 'native' ? 'Native Chromium' : 'SumatraPDF' }}
+                </span>
+              </div>
+              <p class="text-xs text-slate-500 mt-0.5">Pilih mesin pencetak yang digunakan untuk memproses antrian cetak</p>
+            </div>
+          </div>
+        </div>
+
+        <div class="p-6 space-y-4">
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <!-- Native Engine Option -->
+            <div 
+              @click="store.printEngine = 'native'"
+              class="relative rounded-xl border-2 p-4 cursor-pointer transition-all flex flex-col justify-between"
+              :class="store.printEngine === 'native' ? 'border-indigo-600 bg-indigo-50/40 shadow-sm' : 'border-slate-200 hover:border-slate-300 hover:bg-slate-50/60'"
+            >
+              <div>
+                <div class="flex items-center justify-between mb-2">
+                  <div class="flex items-center gap-2">
+                    <div class="w-7 h-7 rounded-md bg-indigo-100 flex items-center justify-center text-indigo-600">
+                      <Sparkles class="w-4 h-4" />
+                    </div>
+                    <span class="font-bold text-sm text-slate-800">Native Chromium</span>
+                  </div>
+                  <span class="px-2 py-0.5 text-[9px] font-bold bg-emerald-100 text-emerald-700 border border-emerald-200 rounded-md">Default (Rekomendasi)</span>
+                </div>
+                <p class="text-xs text-slate-600 leading-relaxed">
+                  Mencetak langsung ke driver Windows dengan <strong>skala fisik 1:1 proporsional</strong> (dimensi millimeter label akurat, tidak gepeng/melar), instan, dan bebas masalah lock file sementara.
+                </p>
+              </div>
+              <div class="mt-3 flex items-center gap-2 text-[11px] font-semibold" :class="store.printEngine === 'native' ? 'text-indigo-600' : 'text-slate-400'">
+                <div class="w-3.5 h-3.5 rounded-full border-2 flex items-center justify-center" :class="store.printEngine === 'native' ? 'border-indigo-600' : 'border-slate-300'">
+                  <div v-if="store.printEngine === 'native'" class="w-1.5 h-1.5 rounded-full bg-indigo-600"></div>
+                </div>
+                <span>{{ store.printEngine === 'native' ? 'Sedang Digunakan' : 'Klik untuk Memilih' }}</span>
+              </div>
+            </div>
+
+            <!-- SumatraPDF Engine Option -->
+            <div 
+              @click="store.printEngine = 'sumatra'"
+              class="relative rounded-xl border-2 p-4 cursor-pointer transition-all flex flex-col justify-between"
+              :class="store.printEngine === 'sumatra' ? 'border-indigo-600 bg-indigo-50/40 shadow-sm' : 'border-slate-200 hover:border-slate-300 hover:bg-slate-50/60'"
+            >
+              <div>
+                <div class="flex items-center justify-between mb-2">
+                  <div class="flex items-center gap-2">
+                    <div class="w-7 h-7 rounded-md bg-slate-100 flex items-center justify-center text-slate-600">
+                      <FileText class="w-4 h-4" />
+                    </div>
+                    <span class="font-bold text-sm text-slate-800">SumatraPDF (Legacy)</span>
+                  </div>
+                  <span class="px-2 py-0.5 text-[9px] font-bold bg-slate-100 text-slate-600 border border-slate-200 rounded-md">Eksternal PDF</span>
+                </div>
+                <p class="text-xs text-slate-600 leading-relaxed">
+                  Mengonversi halaman ke file PDF sementara, lalu mencetak menggunakan software eksternal SumatraPDF. Cocok sebagai alternatif jika driver printer jadul bermasalah dengan Chromium.
+                </p>
+              </div>
+              <div class="mt-3 flex items-center gap-2 text-[11px] font-semibold" :class="store.printEngine === 'sumatra' ? 'text-indigo-600' : 'text-slate-400'">
+                <div class="w-3.5 h-3.5 rounded-full border-2 flex items-center justify-center" :class="store.printEngine === 'sumatra' ? 'border-indigo-600' : 'border-slate-300'">
+                  <div v-if="store.printEngine === 'sumatra'" class="w-1.5 h-1.5 rounded-full bg-indigo-600"></div>
+                </div>
+                <span>{{ store.printEngine === 'sumatra' ? 'Sedang Digunakan' : 'Klik untuk Memilih' }}</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Auto-fallback notice -->
+          <div class="p-3.5 bg-slate-50 border border-slate-200/80 rounded-xl flex items-start gap-3">
+            <div class="w-5 h-5 rounded-full bg-emerald-100 text-emerald-600 flex items-center justify-center shrink-0 mt-0.5">
+              <CheckCircle class="w-3.5 h-3.5" />
+            </div>
+            <div class="text-xs text-slate-600 space-y-0.5">
+              <span class="font-bold text-slate-800">Dilengkapi Fitur Auto-Fallback Cerdas:</span>
+              <p>
+                Jika memilih mode <strong>Native Chromium</strong> dan terjadi error driver pada printer tertentu, sistem secara otomatis mencoba ulang mencetak menggunakan <strong>SumatraPDF</strong> agar antrian tidak terhenti.
+              </p>
+            </div>
+          </div>
+        </div>
+      </Card>
+
+      <!-- Auto Start-Up Card -->
+      <Card class="overflow-hidden bg-white border border-slate-200 shadow-sm rounded-xl">
+        <div class="px-6 py-5 border-b border-slate-100 flex justify-between items-center flex-wrap gap-4" :class="store.autoStartEnabled ? 'bg-emerald-50/50' : 'bg-slate-50/80'">
+          <div class="flex items-center">
+            <div class="w-10 h-10 rounded-lg flex items-center justify-center mr-4 transition-colors" :class="store.autoStartEnabled ? 'bg-emerald-100 border border-emerald-200' : 'bg-slate-100 border border-slate-200'">
+              <Rocket class="w-5 h-5 transition-colors" :class="store.autoStartEnabled ? 'text-emerald-600' : 'text-slate-400'" />
+            </div>
+            <div>
+              <div class="flex items-center gap-2">
+                <h3 class="text-base font-bold tracking-tight transition-colors" :class="store.autoStartEnabled ? 'text-emerald-900' : 'text-slate-800'">Auto Start-Up</h3>
+                <span v-if="store.autoStartEnabled" class="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-emerald-100 text-emerald-700 border border-emerald-200">Aktif</span>
+              </div>
+              <p class="text-xs mt-0.5 transition-colors" :class="store.autoStartEnabled ? 'text-emerald-700/80' : 'text-slate-500'">Aplikasi ini otomatis berjalan (di system tray) setiap kali PC dinyalakan.</p>
+            </div>
+          </div>
+          <label v-if="store.autoStartSupported" class="flex items-center cursor-pointer select-none">
+            <div class="relative">
+              <input type="checkbox" :checked="store.autoStartEnabled" :disabled="togglingAutoStart" @change="toggleAutoStart" class="sr-only" />
+              <div class="block w-10 h-6 rounded-full transition-colors" :class="store.autoStartEnabled ? 'bg-emerald-500' : 'bg-slate-200'"></div>
+              <div class="dot absolute left-1 top-1 bg-white w-4 h-4 rounded-full transition-transform" :class="{'translate-x-4': store.autoStartEnabled}"></div>
+            </div>
+            <div class="ml-3 text-xs font-semibold" :class="store.autoStartEnabled ? 'text-emerald-700' : 'text-slate-600'">{{ togglingAutoStart ? 'Menyimpan...' : 'Nyalakan Otomatis' }}</div>
+          </label>
+          <span v-else class="text-[10px] font-bold uppercase tracking-wider text-slate-400 bg-slate-100 border border-slate-200 rounded-full px-2 py-1">Hanya versi install</span>
+        </div>
+        <div v-if="autoStartNote" class="px-6 py-3 bg-rose-50 border-t border-rose-100">
+          <p class="text-xs font-semibold text-rose-600">{{ autoStartNote }}</p>
+        </div>
+      </Card>
       <!-- Buttons -->
       <div class="flex gap-4 pt-2">
         <Button @click="saveConfig" class="flex-1 bg-gradient-to-r from-[#3db6bc] to-[#2a9d90] hover:from-[#2a9d90] hover:to-[#228b7e] text-white font-bold py-3.5 rounded-xl shadow-md shadow-[#3db6bc]/20 border-0 flex items-center justify-center gap-2 group transition-all">

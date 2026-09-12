@@ -6,7 +6,7 @@ export const useAuthStore = defineStore('auth', () => {
   const errorMsg = ref('');
 
   function login(passcode: string) {
-    const savedPasscode = localStorage.getItem('app_passcode') || 'admin';
+    const savedPasscode = localStorage.getItem('app_passcode') || 'CLV2026';
     if (passcode === savedPasscode) {
       isAuthenticated.value = true;
       localStorage.setItem('auth_token', 'true');

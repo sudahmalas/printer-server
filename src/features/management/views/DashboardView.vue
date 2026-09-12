@@ -34,12 +34,12 @@ onMounted(() => {
 </script>
 
 <template>
-  <div class="p-8 z-10">
+  <div class="p-8 z-10 pb-40">
     <div class="max-w-4xl mx-auto space-y-8 animate-enter">
       
       <!-- Active Mappings Card -->
-      <Card class="overflow-hidden">
-        <div class="px-6 py-5 border-b border-slate-100 flex justify-between items-center bg-slate-50/50">
+      <Card class="overflow-visible !p-0 bg-white border border-slate-200 shadow-sm rounded-2xl">
+        <div class="px-6 py-5 border-b border-slate-100 flex justify-between items-center bg-slate-50/70 rounded-t-2xl">
           <div>
             <h3 class="text-base font-bold text-slate-800 flex items-center">
               <Radio class="w-4 h-4 mr-2 text-emerald-500" />
@@ -53,7 +53,7 @@ onMounted(() => {
           </Button>
         </div>
 
-        <div class="p-6 space-y-3">
+        <div class="p-6 space-y-3 overflow-visible">
           <!-- Loading OS printers indicator -->
           <div v-if="(store.printers || []).length === 0 && store.isServerRunning" class="py-8 flex flex-col items-center justify-center text-slate-400">
             <Loader2 class="w-6 h-6 animate-spin mb-3 text-emerald-500" />
@@ -65,17 +65,20 @@ onMounted(() => {
             <p class="text-[11px]">Pastikan backend electron dijalankan dan port 18181 terbuka.</p>
           </div>
 
-          <div v-else class="space-y-3">
-            <div v-for="(map, idx) in store.mappings" :key="idx" 
-                 class="flex gap-3 items-center bg-slate-50/50 border border-slate-200/60 px-4 py-3 rounded-xl shadow-sm hover:shadow-md transition-shadow">
-              
+          <div v-else class="space-y-3 overflow-visible">
+            <div 
+              v-for="(map, idx) in store.mappings" 
+              :key="idx" 
+              class="flex gap-3 items-center bg-slate-50/50 border border-slate-200/60 px-4 py-3 rounded-xl shadow-sm hover:shadow-md transition-shadow relative"
+              :style="{ zIndex: (store.mappings.length - idx) * 10 + 10 }"
+            >
               <!-- Index badge -->
               <div class="w-6 h-6 rounded-full bg-emerald-100 text-emerald-700 flex items-center justify-center text-[11px] font-bold shrink-0">
                 {{ idx + 1 }}
               </div>
 
               <!-- Physical Hardware Select -->
-              <div class="flex-1">
+              <div class="flex-1 relative z-20">
                 <Select 
                   v-model="map.printer_name" 
                   :options="(store.printers || []).map(p => ({ label: p.name, value: p.name }))"
@@ -103,7 +106,7 @@ onMounted(() => {
         </div>
         
         <!-- Bottom sync action -->
-        <div class="px-6 py-4 bg-slate-50 border-t border-slate-100 flex justify-end">
+        <div class="px-6 py-4 bg-slate-50/80 border-t border-slate-100 flex justify-end rounded-b-2xl relative z-0">
           <Button @click="saveConfig" class="bg-slate-800 hover:bg-slate-950 text-white font-semibold">
             <Save class="w-4 h-4 mr-2" />
             Save Changes
