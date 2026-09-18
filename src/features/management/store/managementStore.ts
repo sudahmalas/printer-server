@@ -234,17 +234,65 @@ export const useManagementStore = defineStore('management', () => {
               return;
             }
 
+            async function sendAck(messageId: string, status: 'synced' | 'failed', errorMessage: string | null = null) {
+              if (!messageId || !mainAppUrl.value || !apiKey.value) return;
+              try {
+                await axios.post(`${mainAppUrl.value}/api/v1/client/ack`, {
+                  message_id: messageId,
+                  status: status,
+                  error_message: errorMessage
+                }, {
+                  headers: {
+                    'X-Client-Key': apiKey.value,
+                    'Content-Type': 'application/json'
+                  }
+                });
+                if (status === 'synced') {
+                  addLog(`[ACK] Status job ${messageId.substring(0, 8)}... berhasil diupdate ke SYNCED`, 'info');
+                }
+              } catch (ackErr: any) {
+                console.warn('Failed to send ACK to WebHost:', ackErr?.message);
+              }
+            }
+
+            async function syncPendingJobs() {
+              if (!enableOnlineMode.value || !apiKey.value || !mainAppUrl.value) return;
+              try {
+                const res = await axios.get(`${mainAppUrl.value}/api/v1/client/sync`, {
+                  headers: { 'X-Client-Key': apiKey.value }
+                });
+
+                if (res.data?.success && Array.isArray(res.data.data) && res.data.data.length > 0) {
+                  addLog(`[Sync] Mengambil ${res.data.data.length} antrian offline tertunda...`, 'info');
+                  for (const item of res.data.data) {
+                    try {
+                      const printPayload = item.payload?.jobs ? item.payload : { jobs: item.payload };
+                      await client.post('/print', printPayload);
+                      await sendAck(item.id, 'synced');
+                    } catch (itemErr: any) {
+                      await sendAck(item.id, 'failed', itemErr.message);
+                    }
+                  }
+                  addLog('[Sync] Semua antrian offline berhasil dicetak!', 'success');
+                }
+              } catch (err: any) {
+                console.warn('[Sync] Offline check notice:', err?.message);
+              }
+            }
+
             echoInstance.connector.pusher.connection.bind('connected', () => {
               isOnlineConnected.value = true;
-              addLog('[WebSocket] Terhubung ke Pusher!', 'success');
+              addLog('[WebSocket] Terhubung ke Host Real-Time!', 'success');
+              syncPendingJobs();
             });
 
             echoInstance.connector.pusher.connection.bind('disconnected', () => {
               isOnlineConnected.value = false;
-              addLog('[WebSocket] Koneksi terputus dari Pusher', 'error');
+              addLog('[WebSocket] Koneksi terputus dari Pusher/Reverb', 'error');
             });
 
             const handlePrintDispatch = async (e: any) => {
+              const messageId = e?.id || e?.message_id || null;
               try {
                 const printPayload = e?.payload ? e.payload : (e?.jobs ? { jobs: e.jobs } : e);
                 const jobList = Array.isArray(printPayload?.jobs) ? printPayload.jobs : [];
@@ -252,8 +300,16 @@ export const useManagementStore = defineStore('management', () => {
                 addLog(`[WebSocket] Menerima instruksi cetak: ${jobList.length} jenis label (Total: ${totalLembar} lembar).`, 'info');
                 await client.post('/print', printPayload);
                 addLog(`[WebSocket] Berhasil mengirim ${totalLembar} lembar ke printer fisik.`, 'success');
+
+                // Kirim ACK konfirmasi ke WebHost agar status berubah ke SYNCED
+                if (messageId) {
+                  await sendAck(messageId, 'synced');
+                }
               } catch (err: any) {
                 addLog(`[WebSocket] Gagal memproses instruksi cetak: ${err.message}`, 'error');
+                if (messageId) {
+                  await sendAck(messageId, 'failed', err.message);
+                }
               }
             };
 
@@ -261,7 +317,9 @@ export const useManagementStore = defineStore('management', () => {
               .listen('PrintJobDispatched', handlePrintDispatch)
               .listen('.PrintJobDispatched', handlePrintDispatch)
               .listen('App\\Events\\PrintJobDispatched', handlePrintDispatch)
-              .listen('.App\\Events\\PrintJobDispatched', handlePrintDispatch);
+              .listen('.App\\Events\\PrintJobDispatched', handlePrintDispatch)
+              .listen('client.payload.received', handlePrintDispatch)
+              .listen('.client.payload.received', handlePrintDispatch);
     } catch (err: any) {
       const msg = err.response?.data?.message || err.message;
       addLog(`[WebSocket] Gagal inisialisasi Echo: ${msg}`, 'error');

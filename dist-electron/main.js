@@ -151,6 +151,8 @@ server.post('/settings', (req, res) => {
 });
 // API: Print Job Payload
 // Expected: { jobs: [{ url: "...", category: "...", lebar_mm: 50, tinggi_mm: 30, qty?: 2, print_engine?: "native"|"sumatra" }] }
+// API: Print Job Payload
+// Expected: { jobs: [{ url: "...", category: "...", lebar_mm: 50, tinggi_mm: 30, qty?: 2, print_engine?: "native"|"sumatra" }] }
 server.post('/print', async (req, res) => {
     const jobs = req.body.jobs;
     if (!jobs || !Array.isArray(jobs))
@@ -376,6 +378,7 @@ async function processPrintJob(job, printerName, copies = 1) {
             targetUrl = 'file:///' + tempHtmlPath.replace(/\\/g, '/');
         }
         const cleanup = () => {
+            // Delay penutupan window agar Windows Spooler sempat membaca data render Chromium secara tuntas
             setTimeout(() => {
                 if (tempHtmlPath && fs_1.default.existsSync(tempHtmlPath)) {
                     try {
