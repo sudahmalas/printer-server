@@ -24,9 +24,11 @@
     "files": [
       "dist/**/*",
       "dist-electron/**/*",
+      "bin/**/*",
       "package.json"
     ],
     "asarUnpack": [
+      "bin/**",
       "node_modules/pdf-to-printer/dist/**"
     ],
     "nsis": {

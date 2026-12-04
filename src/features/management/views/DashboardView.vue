@@ -9,13 +9,22 @@ import Card from '../../../components/ui/Card.vue';
 const store = useManagementStore();
 
 const addMapping = () => {
-  store.mappings.push({ category: '', printer_name: '' });
+  store.mappings.push({ category: 'Inventaris SN', printer_name: '' });
   store.addLog('[Config] Menambahkan baris pemetaan baru', 'info');
 };
 
 const removeMapping = (idx: number) => {
   store.mappings.splice(idx, 1);
   store.addLog('[Config] Menghapus baris pemetaan ke-' + (idx + 1), 'info');
+};
+
+const saveLocalOnly = async () => {
+  const res = await store.saveLocalMappingsOnly();
+  if (res.success) {
+    alert('Sukses: ' + res.message);
+  } else {
+    alert('Gagal: ' + res.message);
+  }
 };
 
 const saveConfig = async () => {
@@ -45,7 +54,7 @@ onMounted(() => {
               <Radio class="w-4 h-4 mr-2 text-emerald-500" />
               Pemetaan Printer Aktif
             </h3>
-            <p class="text-xs text-slate-500 mt-0.5">Pilih printer fisik yang digunakan oleh Print Service ini</p>
+            <p class="text-xs text-slate-500 mt-0.5">Tentukan kategori/label dan pilih printer fisik, lalu Simpan untuk menyinkronkan ke server</p>
           </div>
           <Button @click="addMapping" size="sm" class="bg-emerald-600 hover:bg-emerald-700 text-white font-semibold">
             <Plus class="w-3.5 h-3.5 mr-1.5" />
@@ -77,6 +86,17 @@ onMounted(() => {
                 {{ idx + 1 }}
               </div>
 
+              <!-- Category / Target Label -->
+              <div class="w-52 shrink-0">
+                <input
+                  v-model="map.category"
+                  type="text"
+                  list="printer-category-suggestions"
+                  placeholder="Kategori / Default..."
+                  class="w-full px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-500"
+                />
+              </div>
+
               <!-- Physical Hardware Select -->
               <div class="flex-1 relative z-20">
                 <Select 
@@ -96,6 +116,15 @@ onMounted(() => {
               </button>
             </div>
 
+            <datalist id="printer-category-suggestions">
+              <option value="Default" />
+              <option value="Inventaris SN" />
+              <option value="Kode Ruangan" />
+              <option value="Container" />
+              <option value="Stok BHP" />
+              <option value="Gelang Pasien" />
+            </datalist>
+
             <!-- Empty state when no mappings -->
             <div v-if="store.mappings.length === 0" class="py-8 text-center text-slate-400">
               <Printer class="w-8 h-8 mx-auto mb-2 opacity-30" />
@@ -106,11 +135,20 @@ onMounted(() => {
         </div>
         
         <!-- Bottom sync action -->
-        <div class="px-6 py-4 bg-slate-50/80 border-t border-slate-100 flex justify-end rounded-b-2xl relative z-0">
-          <Button @click="saveConfig" class="bg-slate-800 hover:bg-slate-950 text-white font-semibold">
-            <Save class="w-4 h-4 mr-2" />
-            Save Changes
-          </Button>
+        <div class="px-6 py-4 bg-slate-50/80 border-t border-slate-100 flex flex-wrap items-center justify-between gap-3 rounded-b-2xl relative z-0">
+          <p class="text-[11px] text-slate-500">
+            Untuk tes lokal di PC ini saja (tanpa API Key / WebSocket), gunakan <strong>Simpan Lokal Saja</strong>.
+          </p>
+          <div class="flex items-center gap-2">
+            <Button @click="saveLocalOnly" variant="outline" class="border-slate-300 text-slate-700 hover:bg-slate-100 font-semibold">
+              <Save class="w-4 h-4 mr-2" />
+              Simpan Lokal Saja
+            </Button>
+            <Button @click="saveConfig" class="bg-slate-800 hover:bg-slate-950 text-white font-semibold">
+              <Save class="w-4 h-4 mr-2" />
+              Save &amp; Sync Server
+            </Button>
+          </div>
         </div>
       </Card>
       

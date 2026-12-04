@@ -47,7 +47,7 @@ export const useManagementStore = defineStore('management', () => {
   const isOnlineConnected = ref(false);
   const isServerRunning = ref(false);
 
-  const printEngine = ref<'native' | 'sumatra'>((localStorage.getItem('print_engine') as any) || 'native');
+  const printEngine = ref<'sumatra'>('sumatra');
 
   // Watchers to persist values
   watch(serviceName, (val) => localStorage.setItem('service_name', val));
@@ -67,18 +67,8 @@ export const useManagementStore = defineStore('management', () => {
   watch(mappings, (val) => {
     localStorage.setItem('printer_mappings', JSON.stringify(val));
   }, { deep: true });
-  watch(printEngine, async (val) => {
-    localStorage.setItem('print_engine', val);
-    const ipcRenderer = ipc();
-    if (ipcRenderer) {
-      try {
-        await ipcRenderer.invoke('app:set-print-engine', val);
-      } catch (e) {}
-    }
-    try {
-      await client.post('/settings', { print_engine: val });
-    } catch (e) {}
-    addLog(`[PrintEngine] Metode cetak aktif diubah ke: ${val === 'native' ? 'Native Chromium (Default)' : 'SumatraPDF'}`, 'info');
+  watch(printEngine, () => {
+    localStorage.setItem('print_engine', 'sumatra');
   });
 
   // --- Auto start-up (login item OS) ---
@@ -129,26 +119,14 @@ export const useManagementStore = defineStore('management', () => {
   }
 
   async function refreshPrintEngine(): Promise<void> {
-    const ipcRenderer = ipc();
-    if (ipcRenderer) {
-      try {
-        const current = await ipcRenderer.invoke('app:get-print-engine');
-        if (current === 'native' || current === 'sumatra') {
-          printEngine.value = current;
-        }
-      } catch (e) {}
-    } else {
-      try {
-        const res = await client.get('/settings');
-        if (res.data?.data?.print_engine) {
-          printEngine.value = res.data.data.print_engine;
-        }
-      } catch (e) {}
-    }
+    localStorage.setItem('print_engine', 'sumatra');
+    printEngine.value = 'sumatra';
   }
 
-  // Pusher / Echo instance
+  // Pusher / Echo instance & Worklist HTTP/HTTPS polling relay fallback
   let echoInstance: any = null;
+  let pollTimer: ReturnType<typeof setInterval> | null = null;
+  let isPollingTick = false;
 
   function addLog(message: string, type: 'info' | 'success' | 'error' = 'info') {
     const timestamp = new Date().toLocaleTimeString();
@@ -158,24 +136,93 @@ export const useManagementStore = defineStore('management', () => {
     }
   }
 
+  function stopWorklistPolling() {
+    if (pollTimer) {
+      clearInterval(pollTimer);
+      pollTimer = null;
+    }
+    isPollingTick = false;
+  }
+
+  async function runWorklistPollTick() {
+    if (isPollingTick || !enableOnlineMode.value || !apiKey.value || !mainAppUrl.value) return;
+    isPollingTick = true;
+    const baseUrl = mainAppUrl.value.replace(/\/+$/, '');
+    try {
+      const res = await axios.get(`${baseUrl}/api/inventaris/label/print-services/poll`, {
+        headers: {
+          'X-Client-Key': apiKey.value,
+          Accept: 'application/json',
+        },
+        timeout: 8000,
+      });
+
+      if (!isOnlineConnected.value) {
+        isOnlineConnected.value = true;
+        addLog('[Relay] Terhubung ke antrean cetak Worklist Inventaris (HTTP/HTTPS Polling).', 'success');
+      }
+
+      if (res.data?.data?.service_name) {
+        serviceName.value = res.data.data.service_name;
+      }
+
+      const batches = Array.isArray(res.data?.data?.batches) ? res.data.data.batches : [];
+      for (const batch of batches) {
+        const jobList = Array.isArray(batch?.jobs) ? batch.jobs : [];
+        if (jobList.length === 0) continue;
+        const totalLembar = jobList.reduce(
+          (acc: number, j: any) => acc + Math.max(1, parseInt(j.qty || j.copies || 1, 10)),
+          0
+        );
+        addLog(`[Relay] Menerima batch ${batch.batch_id || '-'}: ${jobList.length} item (${totalLembar} lembar).`, 'info');
+        try {
+          await client.post('/print', { jobs: jobList });
+          addLog(`[Relay] Batch ${batch.batch_id || '-'} berhasil dicetak ke printer fisik.`, 'success');
+        } catch (printErr: any) {
+          addLog(`[Relay] Gagal mencetak batch ${batch.batch_id || '-'}: ${printErr?.message}`, 'error');
+        }
+      }
+    } catch (err: any) {
+      const status = err?.response?.status;
+      if (isOnlineConnected.value) {
+        isOnlineConnected.value = false;
+      }
+      if (status === 401 || status === 403 || status === 404) {
+        addLog(`[Relay] Polling Worklist dihentikan (HTTP ${status}): ${err?.response?.data?.message || err.message}`, 'error');
+        stopWorklistPolling();
+      }
+    } finally {
+      isPollingTick = false;
+    }
+  }
+
+  function startWorklistPolling() {
+    stopWorklistPolling();
+    addLog('[Relay] Mengaktifkan Worklist HTTP/HTTPS Relay Polling (interval 2.5 detik)...', 'info');
+    runWorklistPollTick();
+    pollTimer = setInterval(runWorklistPollTick, 2500);
+  }
+
   async function connectEcho() {
     if (!enableOnlineMode.value) {
-      addLog('[WebSocket] Mode Online nonaktif. Aktifkan Online Mode di Server Config untuk menerima cetak via Pusher.', 'info');
+      addLog('[WebSocket] Mode Online nonaktif. Aktifkan Online Mode di Server Config untuk menerima cetak jarak jauh.', 'info');
       return;
     }
 
     if (!apiKey.value) {
-      addLog('[WebSocket] API Key kosong. Masukkan API Key di Server Config untuk terhubung ke Pusher.', 'error');
+      addLog('[WebSocket] API Key kosong. Masukkan API Key di Server Config untuk terhubung.', 'error');
       return;
     }
 
     if (echoInstance) {
       disconnectEcho();
     }
+    stopWorklistPolling();
 
+    const baseUrl = (mainAppUrl.value || '').replace(/\/+$/, '');
     try {
       addLog('[WebSocket] Mengambil konfigurasi Pusher dari server utama...', 'info');
-      const res = await axios.post(`${mainAppUrl.value}/api/print-service/connect-info`, {
+      const res = await axios.post(`${baseUrl}/api/print-service/connect-info`, {
         api_key: apiKey.value
       });
 
@@ -321,12 +368,19 @@ export const useManagementStore = defineStore('management', () => {
               .listen('client.payload.received', handlePrintDispatch)
               .listen('.client.payload.received', handlePrintDispatch);
     } catch (err: any) {
+      const status = err?.response?.status;
+      if (status === 404 || status === 405) {
+        addLog('[Relay] Server tidak memakai Pusher (Worklist mode), beralih ke Polling Relay.', 'info');
+        startWorklistPolling();
+        return;
+      }
       const msg = err.response?.data?.message || err.message;
       addLog(`[WebSocket] Gagal inisialisasi Echo: ${msg}`, 'error');
     }
   }
 
   function disconnectEcho() {
+    stopWorklistPolling();
     if (echoInstance) {
       try {
         if (connectedChannel.value) {
@@ -342,6 +396,8 @@ export const useManagementStore = defineStore('management', () => {
       echoInstance = null;
       isOnlineConnected.value = false;
       addLog('[WebSocket] Koneksi WebSocket dimatikan.', 'info');
+    } else {
+      isOnlineConnected.value = false;
     }
   }
 
@@ -368,8 +424,35 @@ export const useManagementStore = defineStore('management', () => {
     }
   }
 
+  async function saveLocalMappingsOnly() {
+    try {
+      await client.post('/mappings', {
+        mappings: mappings.value.map((m) => ({
+          category: m.category || 'Default',
+          printer_name: m.printer_name || '',
+        })),
+      });
+      addLog('[Local] Mapping printer tersimpan ke SQLite lokal (mode lokal tanpa server/WebSocket).', 'success');
+      return { success: true, message: 'Mapping printer lokal berhasil disimpan.' };
+    } catch (localErr: any) {
+      const msg = localErr?.message || 'Gagal menyimpan ke SQLite lokal';
+      addLog(`[Local] Gagal menyimpan mapping lokal: ${msg}`, 'error');
+      return { success: false, message: msg };
+    }
+  }
+
   async function syncToServer() {
     try {
+      // 1. Selalu simpan mapping ke SQLite lokal printer_service
+      await saveLocalMappingsOnly();
+
+      if (!apiKey.value || !mainAppUrl.value) {
+        return {
+          success: true,
+          message: 'Mapping printer lokal berhasil disimpan (tanpa sinkronisasi server).',
+        };
+      }
+
       const payload = {
         api_key: apiKey.value,
         service_name: serviceName.value,
@@ -380,25 +463,36 @@ export const useManagementStore = defineStore('management', () => {
           .filter(m => m.printer_name && m.printer_name.trim() !== '')
           .map(m => ({
             printer_name: m.printer_name,
-            target_labels: m.category ? m.category.split(',').map((s: string) => s.trim()) : []
+            target_labels: m.category ? m.category.split(',').map((s: string) => s.trim()).filter(Boolean) : []
           }))
       };
 
-      const res = await axios.post(`${mainAppUrl.value}/api/print-service/register`, payload, {
-        headers: {
-          'Content-Type': 'application/json',
-          'Accept': 'application/json'
+      const baseUrl = mainAppUrl.value.replace(/\/+$/, '');
+      const headers = {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+      };
+
+      let res;
+      try {
+        res = await axios.post(`${baseUrl}/api/print-service/register`, payload, { headers });
+      } catch (firstErr: any) {
+        const firstStatus = firstErr?.response?.status;
+        if (firstStatus === 404 || firstStatus === 405) {
+          res = await axios.post(`${baseUrl}/api/inventaris/label/print-services/register`, payload, { headers });
+        } else {
+          throw firstErr;
         }
-      });
+      }
 
       if (res.data?.data?.service_name) {
         serviceName.value = res.data.data.service_name;
-        addLog(`[Sync] Nama service sinkron dari Prima: "${serviceName.value}"`, 'info');
+        addLog(`[Sync] Nama service sinkron dari server: "${serviceName.value}"`, 'info');
       }
 
       addLog(`[Sync] Sinkronisasi ke server utama berhasil: ${res.data.message}`, 'success');
       
-      // Update koneksi WebSocket setelah berhasil simpan
+      // Update koneksi WebSocket / Polling setelah berhasil simpan
       if (enableOnlineMode.value) {
         connectEcho();
       } else {
@@ -420,16 +514,27 @@ export const useManagementStore = defineStore('management', () => {
         mac_address: macAddress.value
       };
 
-      const res = await axios.post(`${mainAppUrl.value}/api/print-service/unregister`, payload, {
-        headers: {
-          'Content-Type': 'application/json',
-          'Accept': 'application/json'
+      const baseUrl = mainAppUrl.value.replace(/\/+$/, '');
+      const headers = {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+      };
+
+      let res;
+      try {
+        res = await axios.post(`${baseUrl}/api/print-service/unregister`, payload, { headers });
+      } catch (firstErr: any) {
+        const firstStatus = firstErr?.response?.status;
+        if (firstStatus === 404 || firstStatus === 405) {
+          res = await axios.post(`${baseUrl}/api/inventaris/label/print-services/unregister`, payload, { headers });
+        } else {
+          throw firstErr;
         }
-      });
+      }
 
       addLog(`[System] Service berhasil dihapus dari server utama.`, 'success');
       
-      // Putuskan koneksi WebSocket jika dihapus dari server
+      // Putuskan koneksi WebSocket / Polling jika dihapus dari server
       disconnectEcho();
       enableOnlineMode.value = false;
 
@@ -466,6 +571,7 @@ export const useManagementStore = defineStore('management', () => {
     disconnectEcho,
     fetchPrinters,
     checkServerStatus,
+    saveLocalMappingsOnly,
     syncToServer,
     unregisterFromServer
   };

@@ -3,7 +3,7 @@ import { ref, onMounted } from 'vue';
 import { useManagementStore } from '../store/managementStore';
 import { 
   Save, Monitor, Wifi, MapPin, MonitorSmartphone, Link, Network, RadioTower, 
-  Plug, KeyRound, Search, Loader2, X, Copy, Lock, Rocket, Printer, Sparkles, FileText, CheckCircle 
+  Plug, KeyRound, Search, Loader2, X, Copy, Lock, Rocket, Printer, FileText, CheckCircle 
 } from 'lucide-vue-next';
 import Button from '../../../components/ui/Button.vue';
 import Input from '../../../components/ui/Input.vue';
@@ -263,84 +263,29 @@ onMounted(async () => {
               <div class="flex items-center gap-2">
                 <h3 class="text-base font-bold text-slate-800 tracking-tight">Metode Mesin Cetak (Print Engine)</h3>
                 <span class="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-indigo-100 text-indigo-700 border border-indigo-200">
-                  {{ store.printEngine === 'native' ? 'Native Chromium' : 'SumatraPDF' }}
+                  SumatraPDF 3.5.2
                 </span>
               </div>
-              <p class="text-xs text-slate-500 mt-0.5">Pilih mesin pencetak yang digunakan untuk memproses antrian cetak</p>
+              <p class="text-xs text-slate-500 mt-0.5">Seluruh antrian cetak diproses menggunakan SumatraPDF 3.5.2</p>
             </div>
           </div>
         </div>
 
-        <div class="p-6 space-y-4">
-          <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <!-- Native Engine Option -->
-            <div 
-              @click="store.printEngine = 'native'"
-              class="relative rounded-xl border-2 p-4 cursor-pointer transition-all flex flex-col justify-between"
-              :class="store.printEngine === 'native' ? 'border-indigo-600 bg-indigo-50/40 shadow-sm' : 'border-slate-200 hover:border-slate-300 hover:bg-slate-50/60'"
-            >
-              <div>
-                <div class="flex items-center justify-between mb-2">
-                  <div class="flex items-center gap-2">
-                    <div class="w-7 h-7 rounded-md bg-indigo-100 flex items-center justify-center text-indigo-600">
-                      <Sparkles class="w-4 h-4" />
-                    </div>
-                    <span class="font-bold text-sm text-slate-800">Native Chromium</span>
-                  </div>
-                  <span class="px-2 py-0.5 text-[9px] font-bold bg-emerald-100 text-emerald-700 border border-emerald-200 rounded-md">Default (Rekomendasi)</span>
+        <div class="p-6">
+          <div class="rounded-xl border-2 border-indigo-600 bg-indigo-50/40 p-4 shadow-sm flex items-start justify-between gap-4">
+            <div class="space-y-1.5">
+              <div class="flex items-center gap-2">
+                <div class="w-7 h-7 rounded-md bg-indigo-100 flex items-center justify-center text-indigo-600">
+                  <FileText class="w-4 h-4" />
                 </div>
-                <p class="text-xs text-slate-600 leading-relaxed">
-                  Mencetak langsung ke driver Windows dengan <strong>skala fisik 1:1 proporsional</strong> (dimensi millimeter label akurat, tidak gepeng/melar), instan, dan bebas masalah lock file sementara.
-                </p>
+                <span class="font-bold text-sm text-slate-800">SumatraPDF 3.5.2 (`noscale`, `disable-auto-rotation`)</span>
+                <span class="px-2 py-0.5 text-[9px] font-bold bg-emerald-100 text-emerald-700 border border-emerald-200 rounded-md">Aktif</span>
               </div>
-              <div class="mt-3 flex items-center gap-2 text-[11px] font-semibold" :class="store.printEngine === 'native' ? 'text-indigo-600' : 'text-slate-400'">
-                <div class="w-3.5 h-3.5 rounded-full border-2 flex items-center justify-center" :class="store.printEngine === 'native' ? 'border-indigo-600' : 'border-slate-300'">
-                  <div v-if="store.printEngine === 'native'" class="w-1.5 h-1.5 rounded-full bg-indigo-600"></div>
-                </div>
-                <span>{{ store.printEngine === 'native' ? 'Sedang Digunakan' : 'Klik untuk Memilih' }}</span>
-              </div>
-            </div>
-
-            <!-- SumatraPDF Engine Option -->
-            <div 
-              @click="store.printEngine = 'sumatra'"
-              class="relative rounded-xl border-2 p-4 cursor-pointer transition-all flex flex-col justify-between"
-              :class="store.printEngine === 'sumatra' ? 'border-indigo-600 bg-indigo-50/40 shadow-sm' : 'border-slate-200 hover:border-slate-300 hover:bg-slate-50/60'"
-            >
-              <div>
-                <div class="flex items-center justify-between mb-2">
-                  <div class="flex items-center gap-2">
-                    <div class="w-7 h-7 rounded-md bg-slate-100 flex items-center justify-center text-slate-600">
-                      <FileText class="w-4 h-4" />
-                    </div>
-                    <span class="font-bold text-sm text-slate-800">SumatraPDF (Legacy)</span>
-                  </div>
-                  <span class="px-2 py-0.5 text-[9px] font-bold bg-slate-100 text-slate-600 border border-slate-200 rounded-md">Eksternal PDF</span>
-                </div>
-                <p class="text-xs text-slate-600 leading-relaxed">
-                  Mengonversi halaman ke file PDF sementara, lalu mencetak menggunakan software eksternal SumatraPDF. Cocok sebagai alternatif jika driver printer jadul bermasalah dengan Chromium.
-                </p>
-              </div>
-              <div class="mt-3 flex items-center gap-2 text-[11px] font-semibold" :class="store.printEngine === 'sumatra' ? 'text-indigo-600' : 'text-slate-400'">
-                <div class="w-3.5 h-3.5 rounded-full border-2 flex items-center justify-center" :class="store.printEngine === 'sumatra' ? 'border-indigo-600' : 'border-slate-300'">
-                  <div v-if="store.printEngine === 'sumatra'" class="w-1.5 h-1.5 rounded-full bg-indigo-600"></div>
-                </div>
-                <span>{{ store.printEngine === 'sumatra' ? 'Sedang Digunakan' : 'Klik untuk Memilih' }}</span>
-              </div>
-            </div>
-          </div>
-
-          <!-- Auto-fallback notice -->
-          <div class="p-3.5 bg-slate-50 border border-slate-200/80 rounded-xl flex items-start gap-3">
-            <div class="w-5 h-5 rounded-full bg-emerald-100 text-emerald-600 flex items-center justify-center shrink-0 mt-0.5">
-              <CheckCircle class="w-3.5 h-3.5" />
-            </div>
-            <div class="text-xs text-slate-600 space-y-0.5">
-              <span class="font-bold text-slate-800">Dilengkapi Fitur Auto-Fallback Cerdas:</span>
-              <p>
-                Jika memilih mode <strong>Native Chromium</strong> dan terjadi error driver pada printer tertentu, sistem secara otomatis mencoba ulang mencetak menggunakan <strong>SumatraPDF</strong> agar antrian tidak terhenti.
+              <p class="text-xs text-slate-600 leading-relaxed">
+                Mengonversi HTML/SVG label ke PDF vektor sementara lalu mencetak presisi 1:1 menggunakan <strong>SumatraPDF 3.5.2</strong> dengan flag <code class="font-mono text-[11px]">noscale</code> &amp; <code class="font-mono text-[11px]">disable-auto-rotation</code> agar tidak memutar orientasi secara otomatis.
               </p>
             </div>
+            <CheckCircle class="w-5 h-5 text-emerald-600 shrink-0 mt-1" />
           </div>
         </div>
       </Card>
