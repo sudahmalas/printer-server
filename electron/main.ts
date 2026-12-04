@@ -19,7 +19,7 @@ app.commandLine.appendSwitch('js-flags', '--max-old-space-size=64');
 let mainWindow: BrowserWindow | null = null;
 let tray: Tray | null = null;
 let db: sqlite3.Database;
-let currentPrintEngine: 'native' | 'sumatra' = 'native';
+let currentPrintEngine: 'sumatra' = 'sumatra';
 
 // --- Database Setup ---
 const dbPath = path.join(app.getPath('userData'), 'printer_mappings.sqlite');
@@ -35,12 +35,8 @@ db = new sqlite3.Database(dbPath, (err) => {
       key TEXT PRIMARY KEY,
       value TEXT NOT NULL
     )`, () => {
-      db.get(`SELECT value FROM settings WHERE key = 'print_engine'`, (err, row: any) => {
-        if (row && (row.value === 'native' || row.value === 'sumatra')) {
-          currentPrintEngine = row.value;
-          console.log(`[Database] Loaded print_engine: ${currentPrintEngine}`);
-        }
-      });
+      currentPrintEngine = 'sumatra';
+      console.log(`[Database] Standard CSSD print_engine locked: sumatra`);
     });
   }
 });
@@ -101,21 +97,16 @@ server.get('/settings', (req, res) => {
 
 // API: Update App Settings
 server.post('/settings', (req, res) => {
-  const { print_engine } = req.body;
-  if (print_engine === 'native' || print_engine === 'sumatra') {
-    currentPrintEngine = print_engine;
-    db.run(`INSERT OR REPLACE INTO settings (key, value) VALUES ('print_engine', ?)`, [print_engine], (err) => {
-      if (err) console.error('Database save error for settings:', err);
-    });
-    console.log(`[HTTP] Print engine changed to: ${currentPrintEngine}`);
-    res.json({
-      success: true,
-      message: `Print engine successfully set to ${print_engine}`,
-      data: { print_engine: currentPrintEngine }
-    });
-  } else {
-    res.status(400).json({ success: false, message: 'Invalid print_engine. Must be "native" or "sumatra".' });
-  }
+  currentPrintEngine = 'sumatra';
+  db.run(`INSERT OR REPLACE INTO settings (key, value) VALUES ('print_engine', ?)`, ['sumatra'], (err) => {
+    if (err) console.error('Database save error for settings:', err);
+  });
+  console.log(`[HTTP] Print engine standard CSSD: ${currentPrintEngine}`);
+  res.json({
+    success: true,
+    message: `Print engine successfully locked to sumatra (Standard CSSD)`,
+    data: { print_engine: currentPrintEngine }
+  });
 });
 
 // API: Print Job Payload
@@ -195,84 +186,39 @@ server.post('/test-connection', async (req, res) => {
 });
 
 /**
- * Print via Native Chromium / Electron webContents.print
- * Memberikan hasil 1:1 proporsional tanpa distorsi, cepat, dan tanpa file lock sementara.
+ * Resolusi path executable SumatraPDF.
  */
-async function printViaNative(hiddenWindow: BrowserWindow, printerName: string, widthMm: number, heightMm: number, copies: number = 1): Promise<void> {
-  return new Promise<void>((resolve, reject) => {
-    let finished = false;
-    const timer = setTimeout(() => {
-      if (!finished) {
-        finished = true;
-        reject(new Error('Native print timeout after 20s'));
-      }
-    }, 20000);
-
-    const validCopies = Math.max(1, parseInt(copies as any || 1, 10));
-
-    const printOptions: any = {
-      silent: true,
-      printBackground: true,
-      color: true,
-      margins: {
-        marginType: 'none',
-      },
-      preferCSSPageSize: true,
-      copies: validCopies,
-    };
-
-    if (printerName && printerName !== 'system_default') {
-      printOptions.deviceName = printerName;
+function getSumatraPdfPath(): string | undefined {
+  if (app.isPackaged) {
+    const unpackedPath = path.join(process.resourcesPath, 'app.asar.unpacked', 'node_modules', 'pdf-to-printer', 'dist', 'SumatraPDF-3.4.6-32.exe');
+    if (fs.existsSync(unpackedPath)) {
+      return unpackedPath;
     }
-
-    if (widthMm > 0 && heightMm > 0) {
-      printOptions.pageSize = {
-        width: Math.round(widthMm * 1000), // Micron
-        height: Math.round(heightMm * 1000),
-      };
+    const resourcesAppPath = path.join(process.resourcesPath, 'app', 'node_modules', 'pdf-to-printer', 'dist', 'SumatraPDF-3.4.6-32.exe');
+    if (fs.existsSync(resourcesAppPath)) {
+      return resourcesAppPath;
     }
-
-    console.log(`[PrintJob-Native] Sending to printer spooler:`, {
-      printer: printerName || 'Default OS',
-      widthMm,
-      heightMm,
-      copies: validCopies
-    });
-
-    hiddenWindow.webContents.print(printOptions, (success, failureReason) => {
-      if (finished) return;
-      finished = true;
-      clearTimeout(timer);
-
-      if (!success) {
-        reject(new Error(`Native print error: ${failureReason}`));
-      } else {
-        console.log(`[PrintJob-Native] Spooler accepted print job (${validCopies} lembar).`);
-        resolve();
-      }
-    });
-  });
+  }
+  const devPath = path.join(__dirname, '..', 'node_modules', 'pdf-to-printer', 'dist', 'SumatraPDF-3.4.6-32.exe');
+  if (fs.existsSync(devPath)) {
+    return devPath;
+  }
+  return undefined;
 }
 
 /**
  * Print via SumatraPDF (pdf-to-printer)
- * Alternatif / Fallback jika driver printer tertentu membutuhkan konversi PDF eksternal.
+ * Memberikan hasil cetak tajam 1:1 tanpa blur/dithering pada printer thermal.
  */
-async function printViaSumatra(hiddenWindow: BrowserWindow, printerName: string, widthMm: number, heightMm: number, copies: number = 1): Promise<void> {
+async function printViaSumatra(hiddenWindow: BrowserWindow, printerName: string, widthMm: number, heightMm: number, copies: number = 1, isLandscape: boolean = false): Promise<void> {
   const validCopies = Math.max(1, parseInt(copies as any || 1, 10));
 
   const printOptions: any = {
     printBackground: true,
     preferCSSPageSize: true,
     marginsType: 1, // No margin
+    landscape: isLandscape,
   };
-
-  if (widthMm > 0 && heightMm > 0) {
-    printOptions.pageSize = {
-      width: Math.round(widthMm * 1000),
-      height: Math.round(heightMm * 1000),
-    };
-  }
 
   const pdfBuffer = await hiddenWindow.webContents.printToPDF(printOptions);
   const tempPath = path.join(app.getPath('temp'), `print_pdf_${Date.now()}_${Math.random().toString(36).substr(2, 5)}.pdf`);
@@ -282,9 +228,13 @@ async function printViaSumatra(hiddenWindow: BrowserWindow, printerName: string,
     const ptp = require('pdf-to-printer');
     const ptpOptions: any = {
       scale: 'noscale',
-      pages: '1',
+      orientation: isLandscape ? 'landscape' : 'portrait',
       copies: validCopies,
     };
+    const customSumatraPath = getSumatraPdfPath();
+    if (customSumatraPath) {
+      ptpOptions.sumatraPdfPath = customSumatraPath;
+    }
     if (printerName && printerName !== 'system_default') {
       ptpOptions.printer = printerName;
     }
@@ -292,7 +242,10 @@ async function printViaSumatra(hiddenWindow: BrowserWindow, printerName: string,
     console.log(`[PrintJob-Sumatra] Dispatching to SumatraPDF:`, {
       printer: printerName || 'Default OS',
       tempPath,
-      copies: validCopies
+      copies: validCopies,
+      orientation: ptpOptions.orientation,
+      isLandscape,
+      sumatraPdfPath: ptpOptions.sumatraPdfPath || 'default-bundled'
     });
     await ptp.print(tempPath, ptpOptions);
   } finally {
@@ -350,6 +303,8 @@ async function processPrintJob(job: any, printerName: string, copies: number = 1
       display: block;
       margin: 0;
       padding: 0;
+      image-rendering: -webkit-optimize-contrast;
+      image-rendering: crisp-edges;
     }
   </style>
 </head>
@@ -358,6 +313,10 @@ async function processPrintJob(job: any, printerName: string, copies: number = 1
 </body>
 </html>`;
       fs.writeFileSync(tempHtmlPath, htmlContent, 'utf-8');
+      targetUrl = 'file:///' + tempHtmlPath.replace(/\\/g, '/');
+    } else if (job.htmlContent || job.vector_html) {
+      tempHtmlPath = path.join(app.getPath('temp'), `print_${Date.now()}_${Math.random().toString(36).substr(2, 5)}.html`);
+      fs.writeFileSync(tempHtmlPath, job.htmlContent || job.vector_html, 'utf-8');
       targetUrl = 'file:///' + tempHtmlPath.replace(/\\/g, '/');
     }
 
@@ -380,32 +339,20 @@ async function processPrintJob(job: any, printerName: string, copies: number = 1
         if (widthMm > 0 && heightMm > 0) {
           try {
             await hiddenWindow!.webContents.insertCSS(`
-              @page { size: ${widthMm}mm ${heightMm}mm !important; margin: 0 !important; }
+              @page { margin: 0 !important; size: ${widthMm}mm ${heightMm}mm !important; }
               html, body { margin: 0 !important; padding: 0 !important; width: 100% !important; height: 100% !important; overflow: hidden !important; }
-              img { width: 100% !important; height: 100% !important; object-fit: fill !important; display: block !important; margin: 0 !important; }
+              body > img:only-child, body > svg:only-child { width: 100% !important; height: 100% !important; object-fit: fill !important; display: block !important; margin: 0 !important; image-rendering: -webkit-optimize-contrast; image-rendering: crisp-edges; }
             `);
           } catch (e) {}
         }
 
-        // Tentukan engine: per-job preference overrides global setting
-        const targetEngine = (job.print_engine === 'native' || job.print_engine === 'sumatra')
-          ? job.print_engine
-          : currentPrintEngine;
-
-        console.log(`[PrintJob] Engine: ${targetEngine} (Global: ${currentPrintEngine}), Printer: ${printerName || 'Default OS'}, Qty: ${validCopies} lembar, Size: ${widthMm}x${heightMm}mm`);
-
-        if (targetEngine === 'sumatra') {
-          // Direct SumatraPDF
-          await printViaSumatra(hiddenWindow!, printerName, widthMm, heightMm, validCopies);
-        } else {
-          // Default: Native Print with automatic fallback to SumatraPDF
-          try {
-            await printViaNative(hiddenWindow!, printerName, widthMm, heightMm, validCopies);
-          } catch (nativeErr: any) {
-            console.warn(`[PrintJob] Native print error (${nativeErr.message}). Otomatis beralih (fallback) ke SumatraPDF...`);
-            await printViaSumatra(hiddenWindow!, printerName, widthMm, heightMm, validCopies);
-          }
-        }
+        // Standard CSSD: Selalu gunakan SumatraPDF untuk cetak vektor murni 1:1
+        const isLandscape = job.landscape === true ||
+                            job.orientation === 'landscape' ||
+                            job.printMode === 'landscape' ||
+                            (job.landscape !== false && job.orientation !== 'portrait' && job.printMode !== 'portrait' && widthMm > heightMm);
+        console.log(`[PrintJob] Engine: SumatraPDF (CSSD Mode), Printer: ${printerName || 'Default OS'}, Qty: ${validCopies} lembar, Size: ${widthMm}x${heightMm}mm, Orientation: ${isLandscape ? 'landscape' : 'portrait'}`);
+        await printViaSumatra(hiddenWindow!, printerName, widthMm, heightMm, validCopies, isLandscape);
 
         cleanup();
         resolve();
@@ -584,14 +531,11 @@ function setupAutoStartIpc() {
 }
 
 function setupPrintEngineIpc() {
-  ipcMain.handle('app:get-print-engine', () => currentPrintEngine);
-  ipcMain.handle('app:set-print-engine', (_event, engine: unknown) => {
-    if (engine === 'native' || engine === 'sumatra') {
-      currentPrintEngine = engine;
-      db.run(`INSERT OR REPLACE INTO settings (key, value) VALUES ('print_engine', ?)`, [engine]);
-      return { success: true, engine: currentPrintEngine };
-    }
-    return { success: false, engine: currentPrintEngine };
+  ipcMain.handle('app:get-print-engine', () => 'sumatra');
+  ipcMain.handle('app:set-print-engine', (_event, _engine: unknown) => {
+    currentPrintEngine = 'sumatra';
+    db.run(`INSERT OR REPLACE INTO settings (key, value) VALUES ('print_engine', ?)`, ['sumatra']);
+    return { success: true, engine: 'sumatra' };
   });
 }
 
