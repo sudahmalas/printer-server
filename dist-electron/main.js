@@ -84,10 +84,18 @@ server.use((_req, res, next) => {
 });
 server.use((0, cors_1.default)());
 server.use(express_1.default.json({ limit: '25mb' }));
-// API: Get physical printers
-server.get('/printers', async (req, res) => {
+// API: Get physical printers (dipanggil on-demand saat Dashboard/Refresh; simpan hasilnya ke SQLite agar modal cetak tidak perlu spawn PowerShell)
+server.get('/printers', async (_req, res) => {
     try {
         const printers = await (0, pdf_to_printer_1.getPrinters)();
+        try {
+            const compact = (Array.isArray(printers) ? printers : []).map((p) => ({
+                deviceId: p?.deviceId || p?.name || '',
+                name: p?.name || p?.deviceId || '',
+            })).filter((p) => p.name);
+            db.run(`INSERT OR REPLACE INTO settings (key, value) VALUES ('printers_cache', ?)`, [JSON.stringify(compact)]);
+        }
+        catch { }
         res.json({ success: true, data: printers });
     }
     catch (error) {
@@ -102,6 +110,32 @@ server.get('/mappings', (req, res) => {
             res.status(500).json({ success: false });
         else
             res.json({ success: true, data: rows });
+    });
+});
+// API: Ultra-lightweight routing info from SQLite (< 5ms, tanpa spawn PowerShell / timer background)
+server.get('/routing-info', (_req, res) => {
+    db.all('SELECT * FROM mappings ORDER BY id ASC', (mapErr, mappings) => {
+        if (mapErr) {
+            return res.status(500).json({ success: false, message: mapErr.message });
+        }
+        db.get(`SELECT value FROM settings WHERE key = 'printers_cache'`, (setErr, row) => {
+            let cachedPrinters = [];
+            if (!setErr && row?.value) {
+                try {
+                    const parsed = JSON.parse(row.value);
+                    if (Array.isArray(parsed))
+                        cachedPrinters = parsed;
+                }
+                catch { }
+            }
+            return res.json({
+                success: true,
+                data: {
+                    mappings: Array.isArray(mappings) ? mappings : [],
+                    cached_printers: cachedPrinters,
+                },
+            });
+        });
     });
 });
 // API: Save mappings locally into SQLite
@@ -203,7 +237,7 @@ server.post('/print', async (req, res) => {
     try {
         for (let i = 0; i < jobs.length; i++) {
             const job = jobs[i];
-            // 1. Use explicit printer_name or find mapped printer (exact/token match, then first active fallback)
+            // 1. Use explicit printer_name or find mapped printer (exact match -> 'default' row -> first active fallback)
             let mappedPrinter = (job.printer_name && job.printer_name !== 'system_default') ? job.printer_name : '';
             if (!mappedPrinter) {
                 try {
@@ -211,18 +245,19 @@ server.post('/print', async (req, res) => {
                         db.all("SELECT category, printer_name FROM mappings WHERE printer_name IS NOT NULL AND TRIM(printer_name) != '' ORDER BY id ASC", [], (err, rows) => {
                             if (err || !rows || rows.length === 0)
                                 return resolve('');
+                            const parseTokens = (raw) => String(raw || '')
+                                .split(',')
+                                .map((s) => s.trim().toLowerCase())
+                                .filter(Boolean);
                             const targetCategory = String(job.category || '').trim().toLowerCase();
                             if (targetCategory) {
-                                const matched = rows.find((r) => {
-                                    const tokens = String(r.category || '')
-                                        .split(',')
-                                        .map((s) => s.trim().toLowerCase())
-                                        .filter(Boolean);
-                                    return tokens.includes(targetCategory);
-                                });
+                                const matched = rows.find((r) => parseTokens(r.category).includes(targetCategory));
                                 if (matched?.printer_name)
                                     return resolve(matched.printer_name);
                             }
+                            const defaultRow = rows.find((r) => parseTokens(r.category).includes('default'));
+                            if (defaultRow?.printer_name)
+                                return resolve(defaultRow.printer_name);
                             resolve(rows[0]?.printer_name || '');
                         });
                     });
@@ -305,11 +340,14 @@ const printerGeometryCache = new Map();
  * tidak memutar 90° menyamping pada printer thermal (mis. stock 55x40 dengan Orientation=Portrait)
  * sekaligus tetap mencetak mendatar pada kertas A4/Letter/PDF.
  */
-async function resolveSumatraOrientation(printerName, labelIsWide, explicitLandscape) {
+async function resolveSumatraOrientation(printerName, widthMm, heightMm, explicitLandscape) {
     const cleanName = String(printerName || '').trim();
     if (/pdf|xps|onenote|writer|laserjet|inkjet|deskjet|fax/i.test(cleanName)) {
+        // Label stiker (<= 180mm) muat tegak 0° pada kertas A4/Letter/PDF tanpa diputar 90°.
+        // Hanya dokumen lebar (> 180mm) dengan mode landscape eksplisit yang memakai orientasi landscape.
+        const needsSheetLandscape = explicitLandscape && widthMm > 180 && widthMm > heightMm;
         return {
-            orientation: labelIsWide ? 'landscape' : 'portrait',
+            orientation: needsSheetLandscape ? 'landscape' : 'portrait',
             source: 'virtual-or-sheet-name',
         };
     }
@@ -353,8 +391,10 @@ async function resolveSumatraOrientation(printerName, labelIsWide, explicitLands
     if (geom) {
         const isSheet = geom.boundsW >= 180 && geom.boundsH >= 180;
         if (isSheet) {
+            const sheetPortraitWidth = Math.min(geom.boundsW, geom.boundsH);
+            const needsSheetLandscape = explicitLandscape && widthMm > sheetPortraitWidth && widthMm > heightMm;
             return {
-                orientation: labelIsWide ? 'landscape' : 'portrait',
+                orientation: needsSheetLandscape ? 'landscape' : 'portrait',
                 source: `sheet(${geom.boundsW}x${geom.boundsH})`,
             };
         }
@@ -390,7 +430,7 @@ async function printViaSumatra(hiddenWindow, printerName, widthMm, heightMm, cop
     fs_1.default.writeFileSync(tempPath, pdfBuffer);
     try {
         const labelIsWide = widthMm > 0 && heightMm > 0 ? widthMm >= heightMm : isLandscape;
-        const orientationInfo = await resolveSumatraOrientation(printerName, labelIsWide, isLandscape);
+        const orientationInfo = await resolveSumatraOrientation(printerName, widthMm, heightMm, isLandscape);
         const sumatraExe = getSumatraPdfPath();
         const supportsDisableAutoRotate = Boolean(sumatraExe && sumatraExe.includes('3.5'));
         if (sumatraExe && supportsDisableAutoRotate) {

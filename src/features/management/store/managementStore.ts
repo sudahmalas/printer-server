@@ -12,6 +12,16 @@ declare global {
   }
 }
 
+export interface ServerPrintCategory {
+  code: string;
+  kategori: string;
+  lebar_mm: number;
+  tinggi_mm: number;
+  template_count: number;
+  sample_names: string[];
+  label: string;
+}
+
 export const useManagementStore = defineStore('management', () => {
   // Configs
   const serviceName = ref(localStorage.getItem('service_name') || 'Loket Pendaftaran 1');
@@ -27,8 +37,23 @@ export const useManagementStore = defineStore('management', () => {
 
   // App States
   const printers = ref<any[]>([]);
-  
-  const defaultMappings = [{ category: 'Gelang Pasien', printer_name: '' }];
+  const isLoadingCategories = ref(false);
+
+  let initialServerCategories: ServerPrintCategory[] = [];
+  try {
+    const cachedCats = localStorage.getItem('printer_server_categories');
+    if (cachedCats) {
+      const parsedCats = JSON.parse(cachedCats);
+      if (Array.isArray(parsedCats)) {
+        initialServerCategories = parsedCats;
+      }
+    }
+  } catch {
+    initialServerCategories = [];
+  }
+  const serverCategories = ref<ServerPrintCategory[]>(initialServerCategories);
+
+  const defaultMappings = [{ category: 'Default', printer_name: '' }];
   let initialMappings = defaultMappings;
   try {
     const storedMappings = localStorage.getItem('printer_mappings');
@@ -54,7 +79,9 @@ export const useManagementStore = defineStore('management', () => {
   watch(machineName, (val) => localStorage.setItem('machine_name', val));
   watch(localIp, (val) => localStorage.setItem('local_ip', val));
   watch(macAddress, (val) => localStorage.setItem('mac_address', val));
-  watch(mainAppUrl, (val) => localStorage.setItem('main_app_url', val));
+  watch(mainAppUrl, (val) => {
+    localStorage.setItem('main_app_url', val);
+  });
   watch(enableOnlineMode, (val) => {
     localStorage.setItem('enable_online', val.toString());
     if (val) {
@@ -401,6 +428,33 @@ export const useManagementStore = defineStore('management', () => {
     }
   }
 
+  async function fetchServerCategories(logResult = false): Promise<ServerPrintCategory[]> {
+    const baseUrl = (mainAppUrl.value || '').trim().replace(/\/+$/, '');
+    if (!baseUrl) return serverCategories.value;
+
+    isLoadingCategories.value = true;
+    try {
+      const res = await axios.get(`${baseUrl}/api/inventaris/label/print-services/categories`, {
+        headers: { Accept: 'application/json' },
+        timeout: 6000,
+      });
+      const list = Array.isArray(res.data?.data) ? res.data.data : [];
+      serverCategories.value = list;
+      localStorage.setItem('printer_server_categories', JSON.stringify(list));
+      if (logResult) {
+        addLog(`[Server] Memuat ${list.length} profil kategori cetak dari server.`, 'success');
+      }
+      return list;
+    } catch (err: any) {
+      if (logResult) {
+        addLog(`[Server] Gagal memuat kategori cetak dari server (${baseUrl}): ${err?.message}`, 'error');
+      }
+      return serverCategories.value;
+    } finally {
+      isLoadingCategories.value = false;
+    }
+  }
+
   async function fetchPrinters() {
     try {
       const res = await client.get('/printers');
@@ -413,6 +467,7 @@ export const useManagementStore = defineStore('management', () => {
       isServerRunning.value = false;
       addLog(`[System] Gagal menghubungi Local Print Server: ${err.message}`, 'error');
     }
+    void fetchServerCategories(false);
   }
 
   async function checkServerStatus() {
@@ -562,6 +617,8 @@ export const useManagementStore = defineStore('management', () => {
     apiKey,
     connectedChannel,
     printers,
+    serverCategories,
+    isLoadingCategories,
     mappings,
     logs,
     isOnlineConnected,
@@ -569,6 +626,7 @@ export const useManagementStore = defineStore('management', () => {
     addLog,
     connectEcho,
     disconnectEcho,
+    fetchServerCategories,
     fetchPrinters,
     checkServerStatus,
     saveLocalMappingsOnly,
